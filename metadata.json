@@ -1,0 +1,6 @@
+{
+  "name": "Poppy Tiles",
+  "description": "A colorful toddler piano tiles game with 10 progressive musical stages, cheerful soundtracks, and interactive surprise eggs that hatch K-pop characters and cute animals.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

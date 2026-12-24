@@ -1,0 +1,73 @@
+<resources>
+    <string name="app_name">Poppy Tiles</string>
+
+    <!-- Navigation & Top Bar -->
+    <string name="toy_box_label">Toy Box</string>
+    <string name="toy_count_format">%1$d / %2$d</string>
+    <string name="sound_on_description">Sound is on. Tap to mute.</string>
+    <string name="sound_off_description">Sound is off. Tap to unmute.</string>
+    <string name="back_button_description">Go back</string>
+    <string name="pause_button_description">Pause game</string>
+
+    <!-- Stage Map Screen -->
+    <string name="stage_map_headline">Tap, Play &amp; Hatch!</string>
+    <string name="stage_map_subtitle">10 musical stages with surprise toy eggs</string>
+    <string name="play_next_stage_cta">Play Stage %1$d</string>
+    <string name="play_all_complete_cta">Play Any Stage!</string>
+    <string name="stage_number_badge">Stage %1$d</string>
+    <string name="lanes_count_badge">%1$d Lanes</string>
+    <string name="genre_nursery">Nursery Song</string>
+    <string name="genre_kpop">K-Pop Beat</string>
+    <string name="stage_locked_hint">Finish Stage %1$d</string>
+    <string name="stage_egg_reward_label">Surprise Egg</string>
+    <string name="stage_hatched_label">Hatched!</string>
+    <string name="hero_banner_description">Colorful rainbow musical sky</string>
+
+    <!-- Piano Game Screen -->
+    <string name="game_tap_to_start">Tap Any Tile to Start!</string>
+    <string name="game_new_lane_unlocked">4 Lanes Unlocked!</string>
+    <string name="game_speed_slow">Warm-Up</string>
+    <string name="game_speed_medium">Groove!</string>
+    <string name="game_speed_fast">Super Star!</string>
+    <string name="game_gentle_bounce_hint">Boing! Tap me!</string>
+    <string name="game_missed_title">Oops! Missed a Tile!</string>
+    <string name="game_missed_subtitle">Want to keep going or try again?</string>
+    <string name="game_missed_continue_cta">Continue</string>
+    <string name="game_missed_retry_cta">Retry</string>
+    <string name="game_countdown_ready">Get Ready!</string>
+    <string name="game_stage_clear_title">Yay! Stage Clear!</string>
+    <string name="game_stage_clear_subtitle">Time to crack your surprise egg!</string>
+    <string name="game_pause_title">Little Break</string>
+    <string name="game_resume_cta">Keep Playing</string>
+    <string name="game_restart_cta">Start Again</string>
+    <string name="game_exit_cta">Stage Map</string>
+    <string name="game_lane_description">Piano lane %1$d</string>
+
+    <!-- Egg Hatch Screen -->
+    <string name="egg_hatch_title">Surprise Egg!</string>
+    <string name="egg_tap_prompt_0">Tap the egg to crack it! (3 taps)</string>
+    <string name="egg_tap_prompt_1">Ooh, it wiggled! Tap again! (2 more)</string>
+    <string name="egg_tap_prompt_2">Almost open! One big tap!</string>
+    <string name="egg_hatched_banner">You Hatched a New Toy!</string>
+    <string name="egg_rehatched_banner">Shiny Star Bonus!</string>
+    <string name="egg_tap_toy_hint">Tap your toy to make it dance!</string>
+    <string name="egg_next_stage_cta">Stage %1$d</string>
+    <string name="egg_all_stages_done_cta">Stage Map</string>
+    <string name="egg_visit_toy_box_cta">Toy Box</string>
+    <string name="egg_replay_stage_cta">Play Again</string>
+    <string name="egg_spotlight_description">Magical pastel concert stage spotlight</string>
+    <string name="egg_interactive_description">Tap the surprise egg to crack it open</string>
+
+    <!-- Toy Box Screen -->
+    <string name="toy_box_title">My Toy Box</string>
+    <string name="toy_box_subtitle">Tap any hatched toy to hear it sing!</string>
+    <string name="toy_box_empty_title">Eggs Waiting to Hatch!</string>
+    <string name="toy_box_empty_body">Play Stage 1 to crack your very first surprise egg and meet Mochi Bunny!</string>
+    <string name="toy_box_play_first_cta">Play Stage 1</string>
+    <string name="toy_category_kpop">K-Pop Star</string>
+    <string name="toy_category_animal">Cute Animal</string>
+    <string name="toy_locked_stage_label">Stage %1$d Egg</string>
+    <string name="toy_spotlight_dance_cta">Make Me Dance!</string>
+    <string name="toy_spotlight_close_cta">Done</string>
+    <string name="toy_box_bg_description">Cozy pastel playroom backdrop with twinkling lights</string>
+</resources>
