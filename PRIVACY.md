@@ -96,7 +96,7 @@ If the app later adds a permission, a network feature, ads, analytics, or any co
 
 Questions about this policy or about a child’s use of Poppy Tiles:
 
-**Email:** `[CONTACT EMAIL]`
+**Email:** `hello@friedcode.au`
 
 **Publisher:** Fried Code  
 **Website:** [https://friedcode.au](https://friedcode.au)  
