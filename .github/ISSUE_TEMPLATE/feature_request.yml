@@ -1,0 +1,54 @@
+name: Feature request
+description: Suggest an improvement for Poppy Tiles
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Suggest a change that fits a kids piano-tiles game.
+        Please keep requests free of ads, tracking, and personal-data collection unless you also describe the privacy impact.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem would this solve?
+      description: Describe the current limitation.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed change
+      description: Describe the feature and how a child or parent would use it.
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Gameplay
+        - Stages or songs
+        - Surprise eggs or Toy Box
+        - Sound
+        - Accessibility
+        - Privacy
+        - Build or project docs
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+    validations:
+      required: false
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Privacy check
+      options:
+        - label: This request does not add ads, analytics, accounts, or collection of personal information.
+          required: false
+        - label: If this request needs a permission or network access, I described that above.
+          required: false

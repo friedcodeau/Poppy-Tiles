@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Contributing guide
+    url: https://github.com/friedcodeau/Poppy-Tiles/blob/main/CONTRIBUTING.md
+    about: Read how to build the app and open a pull request.
+  - name: Privacy policy
+    url: https://github.com/friedcodeau/Poppy-Tiles/blob/main/PRIVACY.md
+    about: Read how the app stores progress and what it does not collect.

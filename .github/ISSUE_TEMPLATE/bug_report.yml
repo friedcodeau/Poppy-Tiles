@@ -1,0 +1,66 @@
+name: Bug report
+description: Report a problem in Poppy Tiles
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug. Please fill in as much detail as you can.
+        Do not include a child's personal information.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: Describe the bug and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: List the taps or screens that lead to the problem.
+      placeholder: |
+        1. Open the stage map
+        2. Play Stage 1
+        3. ...
+    validations:
+      required: true
+  - type: dropdown
+    id: screen
+    attributes:
+      label: Where did it happen?
+      options:
+        - Stage map
+        - Piano game
+        - Surprise egg
+        - Toy Box
+        - Sound / music
+        - Progress saving
+        - Build or install
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: app-version
+    attributes:
+      label: App version
+      description: Use versionName from the installed build if you know it. Current Gradle versionName is 1.0.
+      placeholder: "1.0"
+    validations:
+      required: false
+  - type: input
+    id: device
+    attributes:
+      label: Device and Android version
+      placeholder: "Pixel 6, Android 14"
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or screenshots
+      description: Paste a stack trace or describe screenshots. Do not attach photos of children.
+      render: shell
+    validations:
+      required: false
