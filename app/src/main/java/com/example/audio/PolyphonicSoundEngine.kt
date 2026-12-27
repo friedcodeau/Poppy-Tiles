@@ -12,20 +12,27 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.ConcurrentLinkedQueue
 import kotlin.math.PI
 import kotlin.math.exp
+import kotlin.math.floor
 import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.math.tanh
 
 /**
- * Low-latency offline polyphonic synthesizer & high-energy K-pop EDM sequencer for Poppy Tiles.
- * Runs 10 distinct 64-step anthemic K-pop tracks with soaring supersaw leads, punchy chord stabs,
- * festival EDM kicks, trap/dance hi-hat rolls, and dynamic intensity scaling—layered cleanly beneath
- * crisp tactile pop-chime tile click sounds.
+ * Thread-safe, zero-GC real-time polyphonic synthesizer & K-pop EDM sequencer.
+ *
+ * Threading model:
+ * - UI / coroutine callers only enqueue immutable [AudioCommand] instances into a lock-free
+ *   [ConcurrentLinkedQueue].
+ * - The dedicated audio mixer thread is the sole owner and mutator of the pre-allocated
+ *   fixed-size [voicePool] and sequencer clock state ([bgmStep], [bgmStepAccumSec]), avoiding
+ *   array copies, GC pressure, and cross-thread race conditions.
+ * - Tile clicks are dynamically harmonized to the currently sounding K-pop chord tones so every
+ *   tap blends in-key over the fast-paced soundtrack.
  */
-class PolyphonicSoundEngine {
+class PolyphonicSoundEngine : SoundController {
 
     private enum class Timbre {
         TOY_PIANO,
@@ -45,45 +52,84 @@ class PolyphonicSoundEngine {
         EGG_CRACK
     }
 
-    private class SynthVoice(
-        val timbre: Timbre,
-        val baseFreqHz: Double,
-        val amplitude: Double,
-        val durationSec: Double,
-        var elapsedSec: Double = 0.0,
+    private class MutableVoice {
+        var active: Boolean = false
+        var timbre: Timbre = Timbre.TOY_PIANO
+        var baseFreqHz: Double = 440.0
+        var amplitude: Double = 0.0
+        var durationSec: Double = 0.1
+        var elapsedSec: Double = 0.0
         var noiseSeed: Int = 0x13579BDF
-    )
+
+        fun assign(
+            timbre: Timbre,
+            baseFreqHz: Double,
+            amplitude: Double,
+            durationSec: Double,
+            noiseSeed: Int = 0x13579BDF
+        ) {
+            this.active = true
+            this.timbre = timbre
+            this.baseFreqHz = baseFreqHz
+            this.amplitude = amplitude
+            this.durationSec = durationSec
+            this.elapsedSec = 0.0
+            this.noiseSeed = noiseSeed
+        }
+    }
+
+    private sealed interface AudioCommand {
+        data class SetSoundEnabled(val enabled: Boolean) : AudioCommand
+        data class StartBgm(
+            val stageNumber: Int,
+            val bpm: Double,
+            val intensity: Int,
+            val resetPattern: Boolean
+        ) : AudioCommand
+        data class UpdateBgm(val bpm: Double, val intensity: Int) : AudioCommand
+        data object PauseBgm : AudioCommand
+        data object StopBgm : AudioCommand
+        data class TriggerVoice(
+            val timbre: Timbre,
+            val freqHz: Double,
+            val amplitude: Double,
+            val durationSec: Double,
+            val noiseSeed: Int = 0x13579BDF
+        ) : AudioCommand
+        data class TriggerHarmonicTilePop(
+            val lane: Int,
+            val laneCount: Int,
+            val genre: SongGenre
+        ) : AudioCommand
+        data class TriggerHarmonicPlink(val lane: Int) : AudioCommand
+    }
 
     private val sampleRate = 22050
     private val chunkSamples = 512
-    private val voices = CopyOnWriteArrayList<SynthVoice>()
+    private val voicePool = Array(32) { MutableVoice() }
+    private val commandQueue = ConcurrentLinkedQueue<AudioCommand>()
     private val jingleScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     @Volatile
     private var isRunning = false
 
     @Volatile
-    private var soundEnabled = true
+    private var soundEnabledHint = true
 
-    @Volatile
+    // Audio-thread-exclusive state (never mutated outside renderBlock!)
+    private var audioSoundEnabled = true
     private var bgmPlaying = false
-
-    @Volatile
     private var bgmBpm = 140.0
-
-    @Volatile
     private var bgmStageNumber = 1
-
-    @Volatile
-    private var bgmIntensity = 0 // 0 = Warm-Up, 1 = Groove!, 2 = Super Star!
-
+    private var bgmIntensity = 0
     private var bgmStep = 0 // 0..63 (4-bar 16th-note loop)
     private var bgmStepAccumSec = 0.0
+    private var harmonicClickCounter = 0
 
     private var audioThread: Thread? = null
     private var audioTrack: AudioTrack? = null
 
-    fun start() {
+    override fun start() {
         if (isRunning) return
         try {
             val minBufBytes = AudioTrack.getMinBufferSize(
@@ -141,192 +187,110 @@ class PolyphonicSoundEngine {
         }
     }
 
-    fun setSoundEnabled(enabled: Boolean) {
-        soundEnabled = enabled
-        if (!enabled) {
-            voices.clear()
-        }
+    override fun setSoundEnabled(enabled: Boolean) {
+        soundEnabledHint = enabled
+        commandQueue.offer(AudioCommand.SetSoundEnabled(enabled))
     }
 
-    fun startKpopBgm(
+    override fun startKpopBgm(
         stageNumber: Int,
         bpm: Float,
-        speedTier: SpeedTier = SpeedTier.SLOW,
-        resetPattern: Boolean = false
+        speedTier: SpeedTier,
+        resetPattern: Boolean
     ) {
-        bgmStageNumber = stageNumber
-        bgmBpm = bpm.toDouble().coerceIn(120.0, 195.0)
-        bgmIntensity = speedTierToIntensity(speedTier)
-        if (resetPattern) {
-            bgmStep = 0
-            bgmStepAccumSec = 0.0
-        }
-        bgmPlaying = true
-    }
-
-    fun updateKpopBgmDynamic(bpm: Float, speedTier: SpeedTier) {
-        bgmBpm = bpm.toDouble().coerceIn(120.0, 195.0)
-        bgmIntensity = speedTierToIntensity(speedTier)
-    }
-
-    fun pauseKpopBgm() {
-        bgmPlaying = false
-    }
-
-    fun stopKpopBgm() {
-        bgmPlaying = false
-        bgmStep = 0
-        bgmStepAccumSec = 0.0
-    }
-
-    /**
-     * Crisp, juicy pop-click layered with a bright sparkling chime pitched to the tapped tile
-     * so every tap cuts cleanly through the high-energy K-pop anthem soundtrack.
-     */
-    fun playTileClickPopChime(midiPitch: Int, genre: SongGenre) {
-        if (!soundEnabled) return
-        val liftedPitch = if (midiPitch < 70) midiPitch + 12 else midiPitch
-        val chimeFreq = midiToHz(liftedPitch)
-
-        addVoice(
-            SynthVoice(
-                timbre = Timbre.TILE_POP_CLICK,
-                baseFreqHz = 420.0 + (liftedPitch % 12) * 20.0,
-                amplitude = 0.50,
-                durationSec = 0.06
-            )
-        )
-        addVoice(
-            SynthVoice(
-                timbre = if (genre == SongGenre.KPOP) Timbre.TILE_POP_CHIME else Timbre.TOY_PIANO,
-                baseFreqHz = chimeFreq,
-                amplitude = 0.52,
-                durationSec = 0.34
+        commandQueue.offer(
+            AudioCommand.StartBgm(
+                stageNumber = stageNumber,
+                bpm = bpm.toDouble().coerceIn(120.0, 195.0),
+                intensity = speedTierToIntensity(speedTier),
+                resetPattern = resetPattern
             )
         )
     }
 
-    fun playEmptyLanePlink(lane: Int) {
-        if (!soundEnabled) return
-        val pentatonic = intArrayOf(64, 67, 69, 72)
-        val pitch = pentatonic[lane.coerceIn(0, pentatonic.lastIndex)]
-        addVoice(
-            SynthVoice(
-                timbre = Timbre.SOFT_PLINK,
-                baseFreqHz = midiToHz(pitch),
-                amplitude = 0.14,
-                durationSec = 0.13
+    override fun updateKpopBgmDynamic(bpm: Float, speedTier: SpeedTier) {
+        commandQueue.offer(
+            AudioCommand.UpdateBgm(
+                bpm = bpm.toDouble().coerceIn(120.0, 195.0),
+                intensity = speedTierToIntensity(speedTier)
             )
         )
     }
 
-    fun playMissOops() {
-        if (!soundEnabled) return
+    override fun pauseKpopBgm() {
+        commandQueue.offer(AudioCommand.PauseBgm)
+    }
+
+    override fun stopKpopBgm() {
+        commandQueue.offer(AudioCommand.StopBgm)
+    }
+
+    override fun playTileClickPopChime(lane: Int, laneCount: Int, genre: SongGenre) {
+        if (!soundEnabledHint) return
+        commandQueue.offer(AudioCommand.TriggerHarmonicTilePop(lane, laneCount, genre))
+    }
+
+    override fun playEmptyLanePlink(lane: Int) {
+        if (!soundEnabledHint) return
+        commandQueue.offer(AudioCommand.TriggerHarmonicPlink(lane))
+    }
+
+    override fun playMissOops() {
+        if (!soundEnabledHint) return
         jingleScope.launch {
-            addVoice(
-                SynthVoice(
-                    timbre = Timbre.MISS_OOPS,
-                    baseFreqHz = midiToHz(67),
-                    amplitude = 0.38,
-                    durationSec = 0.18
-                )
-            )
+            enqueueVoice(Timbre.MISS_OOPS, midiToHz(67), 0.38, 0.18)
             delay(130L)
-            addVoice(
-                SynthVoice(
-                    timbre = Timbre.MISS_OOPS,
-                    baseFreqHz = midiToHz(62),
-                    amplitude = 0.36,
-                    durationSec = 0.28
-                )
-            )
+            enqueueVoice(Timbre.MISS_OOPS, midiToHz(62), 0.36, 0.28)
         }
     }
 
-    fun playCountdownTick(number: Int) {
-        if (!soundEnabled) return
+    override fun playCountdownTick(number: Int) {
+        if (!soundEnabledHint) return
         val pitch = when (number) {
             3 -> 72
             2 -> 76
             1 -> 79
             else -> 84
         }
-        addVoice(
-            SynthVoice(
-                timbre = Timbre.COUNTDOWN_TICK,
-                baseFreqHz = midiToHz(pitch),
-                amplitude = if (number == 0) 0.48 else 0.38,
-                durationSec = if (number == 0) 0.36 else 0.20
-            )
+        enqueueVoice(
+            timbre = Timbre.COUNTDOWN_TICK,
+            freqHz = midiToHz(pitch),
+            amplitude = if (number == 0) 0.48 else 0.38,
+            durationSec = if (number == 0) 0.36 else 0.20
         )
         if (number == 0) {
-            addVoice(
-                SynthVoice(
-                    timbre = Timbre.TILE_POP_CHIME,
-                    baseFreqHz = midiToHz(88),
-                    amplitude = 0.34,
-                    durationSec = 0.38
-                )
-            )
+            enqueueVoice(Timbre.TILE_POP_CHIME, midiToHz(88), 0.34, 0.38)
         }
     }
 
-    fun playEggCrack(crackStage: Int) {
-        if (!soundEnabled) return
+    override fun playEggCrack(crackStage: Int) {
+        if (!soundEnabledHint) return
         val basePitch = when (crackStage) {
             1 -> 64
             2 -> 69
             else -> 76
         }
-        addVoice(
-            SynthVoice(
-                timbre = Timbre.EGG_CRACK,
-                baseFreqHz = midiToHz(basePitch),
-                amplitude = 0.45,
-                durationSec = 0.25
-            )
-        )
-        addVoice(
-            SynthVoice(
-                timbre = Timbre.KPOP_SYNTH,
-                baseFreqHz = midiToHz(basePitch + 12),
-                amplitude = 0.26,
-                durationSec = 0.32
-            )
-        )
+        enqueueVoice(Timbre.EGG_CRACK, midiToHz(basePitch), 0.45, 0.25)
+        enqueueVoice(Timbre.KPOP_SYNTH, midiToHz(basePitch + 12), 0.26, 0.32)
     }
 
-    fun playStageClearFanfare() {
-        if (!soundEnabled) return
+    override fun playStageClearFanfare() {
+        if (!soundEnabledHint) return
         val notes = listOf(60, 64, 67, 72, 76, 79, 84)
         jingleScope.launch {
             notes.forEachIndexed { idx, midi ->
-                addVoice(
-                    SynthVoice(
-                        timbre = Timbre.ANTHEM_LEAD,
-                        baseFreqHz = midiToHz(midi),
-                        amplitude = 0.32,
-                        durationSec = 0.45
-                    )
-                )
+                enqueueVoice(Timbre.ANTHEM_LEAD, midiToHz(midi), 0.32, 0.45)
                 if (idx < notes.lastIndex) delay(65L)
             }
         }
     }
 
-    fun playEggHatchCelebration(signatureJingle: List<Int>) {
-        if (!soundEnabled) return
+    override fun playEggHatchCelebration(signatureJingle: List<Int>) {
+        if (!soundEnabledHint) return
         jingleScope.launch {
             val sparkleArp = listOf(72, 76, 79, 84, 88, 91)
             sparkleArp.forEach { midi ->
-                addVoice(
-                    SynthVoice(
-                        timbre = Timbre.KPOP_SYNTH,
-                        baseFreqHz = midiToHz(midi),
-                        amplitude = 0.30,
-                        durationSec = 0.48
-                    )
-                )
+                enqueueVoice(Timbre.KPOP_SYNTH, midiToHz(midi), 0.30, 0.48)
                 delay(52L)
             }
             delay(110L)
@@ -334,27 +298,24 @@ class PolyphonicSoundEngine {
         }
     }
 
-    fun playToyJingle(midiNotes: List<Int>) {
-        if (!soundEnabled || midiNotes.isEmpty()) return
+    override fun playToyJingle(midiNotes: List<Int>) {
+        if (!soundEnabledHint || midiNotes.isEmpty()) return
         jingleScope.launch {
             midiNotes.forEachIndexed { idx, midi ->
-                addVoice(
-                    SynthVoice(
-                        timbre = if (idx % 2 == 0) Timbre.TOY_PIANO else Timbre.KPOP_SYNTH,
-                        baseFreqHz = midiToHz(midi),
-                        amplitude = 0.36,
-                        durationSec = 0.40
-                    )
+                enqueueVoice(
+                    timbre = if (idx % 2 == 0) Timbre.TOY_PIANO else Timbre.KPOP_SYNTH,
+                    freqHz = midiToHz(midi),
+                    amplitude = 0.36,
+                    durationSec = 0.40
                 )
                 delay(100L)
             }
         }
     }
 
-    fun release() {
+    override fun release() {
         isRunning = false
-        bgmPlaying = false
-        voices.clear()
+        commandQueue.clear()
         jingleScope.cancel()
         try {
             audioThread?.join(250)
@@ -372,17 +333,155 @@ class PolyphonicSoundEngine {
         audioThread = null
     }
 
+    private fun enqueueVoice(
+        timbre: Timbre,
+        freqHz: Double,
+        amplitude: Double,
+        durationSec: Double
+    ) {
+        commandQueue.offer(AudioCommand.TriggerVoice(timbre, freqHz, amplitude, durationSec))
+    }
+
     private fun speedTierToIntensity(tier: SpeedTier): Int = when (tier) {
         SpeedTier.SLOW -> 0
         SpeedTier.MEDIUM -> 1
         SpeedTier.FAST -> 2
     }
 
-    private fun addVoice(voice: SynthVoice) {
-        if (voices.size >= 30) {
-            voices.removeAt(0)
+    private fun drainCommandsOnAudioThread() {
+        while (true) {
+            val cmd = commandQueue.poll() ?: break
+            when (cmd) {
+                is AudioCommand.SetSoundEnabled -> {
+                    audioSoundEnabled = cmd.enabled
+                    if (!cmd.enabled) {
+                        clearVoicePoolOnAudioThread()
+                    }
+                }
+                is AudioCommand.StartBgm -> {
+                    bgmStageNumber = cmd.stageNumber
+                    bgmBpm = cmd.bpm
+                    bgmIntensity = cmd.intensity
+                    if (cmd.resetPattern) {
+                        bgmStep = 0
+                        bgmStepAccumSec = 0.0
+                    }
+                    bgmPlaying = true
+                }
+                is AudioCommand.UpdateBgm -> {
+                    bgmBpm = cmd.bpm
+                    bgmIntensity = cmd.intensity
+                }
+                AudioCommand.PauseBgm -> {
+                    bgmPlaying = false
+                }
+                AudioCommand.StopBgm -> {
+                    bgmPlaying = false
+                    bgmStep = 0
+                    bgmStepAccumSec = 0.0
+                }
+                is AudioCommand.TriggerVoice -> {
+                    if (audioSoundEnabled) {
+                        allocateVoiceOnAudioThread(
+                            timbre = cmd.timbre,
+                            freqHz = cmd.freqHz,
+                            amplitude = cmd.amplitude,
+                            durationSec = cmd.durationSec,
+                            noiseSeed = cmd.noiseSeed
+                        )
+                    }
+                }
+                is AudioCommand.TriggerHarmonicTilePop -> {
+                    if (audioSoundEnabled) {
+                        triggerChordHarmonizedTilePop(cmd.lane, cmd.laneCount, cmd.genre)
+                    }
+                }
+                is AudioCommand.TriggerHarmonicPlink -> {
+                    if (audioSoundEnabled) {
+                        val track = KpopTrackCatalog.forStage(bgmStageNumber)
+                        val barIdx = (bgmStep / 16) % 4
+                        val rootMidi = track.chordRoots[barIdx]
+                        val thirdOffset = track.chordThirds[barIdx]
+                        val chordOffsets = intArrayOf(12, 12 + thirdOffset, 19, 24)
+                        val pitch = rootMidi + chordOffsets[cmd.lane.coerceIn(0, chordOffsets.lastIndex)]
+                        allocateVoiceOnAudioThread(
+                            timbre = Timbre.SOFT_PLINK,
+                            freqHz = midiToHz(pitch),
+                            amplitude = 0.14,
+                            durationSec = 0.13
+                        )
+                    }
+                }
+            }
         }
-        voices.add(voice)
+    }
+
+    /**
+     * Synthesizes a tactile bubble-pop transient plus a bright chime quantized directly to the
+     * active bar's K-pop chord tones (root, 3rd, 5th, octave/9th) so tile clicks always sound
+     * exciting and 100% consonant with the background track.
+     */
+    private fun triggerChordHarmonizedTilePop(lane: Int, laneCount: Int, genre: SongGenre) {
+        val track = KpopTrackCatalog.forStage(bgmStageNumber)
+        val barIdx = (bgmStep / 16) % 4
+        val rootMidi = track.chordRoots[barIdx]
+        val thirdOffset = track.chordThirds[barIdx]
+
+        // Ascending consonant chord intervals mapped cleanly across lanes
+        val chordTones = if (laneCount <= 3) {
+            intArrayOf(24, 24 + thirdOffset, 31)
+        } else {
+            intArrayOf(24, 24 + thirdOffset, 31, 36)
+        }
+        val safeLane = lane.coerceIn(0, chordTones.lastIndex)
+        val sparkleLift = if ((harmonicClickCounter++ % 4) == 3) 2 else 0 // Occasional bright 9th shimmer
+        val targetMidi = (rootMidi + chordTones[safeLane] + if (safeLane == 0) sparkleLift else 0)
+            .coerceIn(68, 96)
+
+        // Layer 1: Crisp percussive bubble-pop transient
+        allocateVoiceOnAudioThread(
+            timbre = Timbre.TILE_POP_CLICK,
+            freqHz = 420.0 + safeLane * 55.0,
+            amplitude = 0.48,
+            durationSec = 0.058
+        )
+        // Layer 2: Harmonized sparkling chime cut cleanly above the K-pop track
+        allocateVoiceOnAudioThread(
+            timbre = if (genre == SongGenre.KPOP) Timbre.TILE_POP_CHIME else Timbre.TOY_PIANO,
+            freqHz = midiToHz(targetMidi),
+            amplitude = 0.50,
+            durationSec = 0.34
+        )
+    }
+
+    private fun clearVoicePoolOnAudioThread() {
+        for (i in voicePool.indices) {
+            voicePool[i].active = false
+        }
+    }
+
+    private fun allocateVoiceOnAudioThread(
+        timbre: Timbre,
+        freqHz: Double,
+        amplitude: Double,
+        durationSec: Double,
+        noiseSeed: Int = 0x13579BDF
+    ) {
+        var oldestIndex = 0
+        var oldestProgress = -1.0
+        for (i in voicePool.indices) {
+            val v = voicePool[i]
+            if (!v.active) {
+                v.assign(timbre, freqHz, amplitude, durationSec, noiseSeed)
+                return
+            }
+            val progress = v.elapsedSec / v.durationSec
+            if (progress > oldestProgress) {
+                oldestProgress = progress
+                oldestIndex = i
+            }
+        }
+        voicePool[oldestIndex].assign(timbre, freqHz, amplitude, durationSec, noiseSeed)
     }
 
     private fun triggerKpopSequencerStep(step: Int) {
@@ -394,130 +493,96 @@ class PolyphonicSoundEngine {
         val intensity = bgmIntensity
         val isFinalBuildBar = barIdx == 3 && stepInBar >= 12
 
-        // 1. Punchy Festival EDM Kick (plus exciting build-up fill at end of Bar 4!)
         if (stepInBar in track.kickSteps || (isFinalBuildBar && stepInBar % 2 == 0)) {
-            addVoice(
-                SynthVoice(
-                    timbre = Timbre.EDM_KICK,
-                    baseFreqHz = 178.0,
-                    amplitude = 0.27,
-                    durationSec = 0.115
-                )
-            )
+            allocateVoiceOnAudioThread(Timbre.EDM_KICK, 178.0, 0.27, 0.115)
         }
 
-        // 2. Crisp Snare/Clap Pop (plus rapid snare build roll on final 2 beats of Bar 4!)
         if (stepInBar in track.snareSteps || (isFinalBuildBar && intensity >= 1)) {
-            addVoice(
-                SynthVoice(
-                    timbre = Timbre.POP_SNARE_CLAP,
-                    baseFreqHz = 1400.0,
-                    amplitude = if (isFinalBuildBar) 0.13 else 0.16,
-                    durationSec = 0.085,
-                    noiseSeed = 0x2468ACE1 xor (step * 7919)
-                )
+            allocateVoiceOnAudioThread(
+                timbre = Timbre.POP_SNARE_CLAP,
+                freqHz = 1400.0,
+                amplitude = if (isFinalBuildBar) 0.13 else 0.16,
+                durationSec = 0.085,
+                noiseSeed = 0x2468ACE1 xor (step * 7919)
             )
         }
 
-        // 3. Fast Driving 16th-Note Trap/Dance Hi-Hats (denser in Groove! and Super Star!)
         val playHat = when (intensity) {
             0 -> stepInBar % 2 == 1
             1 -> stepInBar % 2 == 1 || stepInBar % 4 == 2 || stepInBar == 14
-            else -> true // Full relentless 16th-note concert hi-hat drive in Super Star!
+            else -> true
         }
         if (playHat) {
             val accented = stepInBar % 4 == 2 || isFinalBuildBar
-            addVoice(
-                SynthVoice(
-                    timbre = Timbre.TRAP_HIHAT,
-                    baseFreqHz = 5200.0,
-                    amplitude = if (accented) 0.085 else 0.048,
-                    durationSec = if (accented) 0.040 else 0.024,
-                    noiseSeed = 0x13579BD3 xor (step * 4999)
-                )
+            allocateVoiceOnAudioThread(
+                timbre = Timbre.TRAP_HIHAT,
+                freqHz = 5200.0,
+                amplitude = if (accented) 0.085 else 0.048,
+                durationSec = if (accented) 0.040 else 0.024,
+                noiseSeed = 0x13579BD3 xor (step * 4999)
             )
         }
 
-        // 4. Driving Punchy Octave Synth Bass
         val bassOffset = track.bassPattern[stepInBar]
         if (bassOffset >= 0) {
-            addVoice(
-                SynthVoice(
-                    timbre = Timbre.PUNCH_BASS,
-                    baseFreqHz = midiToHz(rootMidi - 12 + bassOffset),
-                    amplitude = 0.18,
-                    durationSec = 0.125
-                )
+            allocateVoiceOnAudioThread(
+                timbre = Timbre.PUNCH_BASS,
+                freqHz = midiToHz(rootMidi - 12 + bassOffset),
+                amplitude = 0.18,
+                durationSec = 0.125
             )
         }
 
-        // 5. Fierce K-Pop Synth-Brass Chord Stabs (root + 3rd + 5th)
         if (stepInBar in track.stabSteps) {
             val stabAmp = if (intensity >= 1) 0.095 else 0.075
-            addVoice(
-                SynthVoice(
-                    timbre = Timbre.CHORD_STAB,
-                    baseFreqHz = midiToHz(rootMidi + 12),
-                    amplitude = stabAmp,
-                    durationSec = 0.13
-                )
+            allocateVoiceOnAudioThread(Timbre.CHORD_STAB, midiToHz(rootMidi + 12), stabAmp, 0.13)
+            allocateVoiceOnAudioThread(
+                Timbre.CHORD_STAB,
+                midiToHz(rootMidi + 12 + thirdOffset),
+                stabAmp * 0.85,
+                0.13
             )
-            addVoice(
-                SynthVoice(
-                    timbre = Timbre.CHORD_STAB,
-                    baseFreqHz = midiToHz(rootMidi + 12 + thirdOffset),
-                    amplitude = stabAmp * 0.85,
-                    durationSec = 0.13
-                )
-            )
-            addVoice(
-                SynthVoice(
-                    timbre = Timbre.CHORD_STAB,
-                    baseFreqHz = midiToHz(rootMidi + 19),
-                    amplitude = stabAmp * 0.85,
-                    durationSec = 0.13
-                )
+            allocateVoiceOnAudioThread(
+                Timbre.CHORD_STAB,
+                midiToHz(rootMidi + 19),
+                stabAmp * 0.85,
+                0.13
             )
         }
 
-        // 6. Soaring Anthemic K-Pop Supersaw Lead Melody (on 8th notes across 4-bar chorus!)
         if (step % 2 == 0) {
             val leadIndex = (step / 2) % track.leadOffsets.size
             val offset = track.leadOffsets[leadIndex]
             if (offset >= 0) {
-                addVoice(
-                    SynthVoice(
-                        timbre = Timbre.ANTHEM_LEAD,
-                        baseFreqHz = midiToHz(rootMidi + offset),
-                        amplitude = if (intensity == 2) 0.145 else 0.125,
-                        durationSec = 0.19
-                    )
+                allocateVoiceOnAudioThread(
+                    timbre = Timbre.ANTHEM_LEAD,
+                    freqHz = midiToHz(rootMidi + offset),
+                    amplitude = if (intensity == 2) 0.145 else 0.125,
+                    durationSec = 0.19
                 )
             }
         }
 
-        // 7. Shimmering High-Speed 16th-Note EDM Synth Arp (ramps up in Groove! & Super Star!)
         if (intensity >= 1 || stepInBar % 4 == 0) {
             val arpInterval = track.arpIntervals[stepInBar % track.arpIntervals.size]
-            addVoice(
-                SynthVoice(
-                    timbre = Timbre.SPARKLE_ARP,
-                    baseFreqHz = midiToHz(rootMidi + arpInterval + 12),
-                    amplitude = if (intensity == 2) 0.075 else 0.052,
-                    durationSec = 0.09
-                )
+            allocateVoiceOnAudioThread(
+                timbre = Timbre.SPARKLE_ARP,
+                freqHz = midiToHz(rootMidi + arpInterval + 12),
+                amplitude = if (intensity == 2) 0.075 else 0.052,
+                durationSec = 0.09
             )
         }
     }
 
     private fun renderBlock(buffer: ShortArray, dt: Double) {
-        if (!soundEnabled) {
+        drainCommandsOnAudioThread()
+
+        if (!audioSoundEnabled) {
             buffer.fill(0)
             return
         }
 
-        val active = voices
-        val stepDurationSec = 60.0 / bgmBpm / 4.0 // 16th-note step clock
+        val stepDurationSec = 60.0 / bgmBpm / 4.0
 
         for (i in buffer.indices) {
             if (bgmPlaying) {
@@ -529,38 +594,35 @@ class PolyphonicSoundEngine {
                 }
             }
 
-            if (active.isEmpty()) {
-                buffer[i] = 0
-                continue
-            }
-
             var mix = 0.0
-            for (v in active) {
+            for (vIdx in voicePool.indices) {
+                val v = voicePool[vIdx]
+                if (!v.active) continue
                 val t = v.elapsedSec
-                if (t >= v.durationSec) continue
+                if (t >= v.durationSec) {
+                    v.active = false
+                    continue
+                }
                 mix += sampleVoice(v, t)
-                v.elapsedSec = t + dt
+                val nextT = t + dt
+                v.elapsedSec = nextT
+                if (nextT >= v.durationSec) {
+                    v.active = false
+                }
             }
-            val softClipped = tanh(mix * 0.90)
-            buffer[i] = (softClipped * Short.MAX_VALUE * 0.88).toInt()
-                .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
-                .toShort()
-        }
 
-        var hasFinished = false
-        for (v in active) {
-            if (v.elapsedSec >= v.durationSec) {
-                hasFinished = true
-                break
+            if (mix == 0.0) {
+                buffer[i] = 0
+            } else {
+                val softClipped = tanh(mix * 0.90)
+                buffer[i] = (softClipped * Short.MAX_VALUE * 0.88).toInt()
+                    .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+                    .toShort()
             }
-        }
-        if (hasFinished) {
-            val finished = active.filter { it.elapsedSec >= it.durationSec }
-            active.removeAll(finished.toSet())
         }
     }
 
-    private fun sampleVoice(v: SynthVoice, t: Double): Double {
+    private fun sampleVoice(v: MutableVoice, t: Double): Double {
         val norm = (t / v.durationSec).coerceIn(0.0, 1.0)
         val twoPi = 2.0 * PI
 
@@ -601,7 +663,6 @@ class PolyphonicSoundEngine {
                 sin(twoPi * v.baseFreqHz * t) * env * v.amplitude
             }
             Timbre.EDM_KICK -> {
-                // Punchy festival EDM dance kick with crisp beater click
                 val attack = (t / 0.0015).coerceIn(0.0, 1.0)
                 val env = attack * exp(-7.2 * norm)
                 val freq = 44.0 + (v.baseFreqHz - 44.0) * exp(-21.0 * norm)
@@ -619,7 +680,6 @@ class PolyphonicSoundEngine {
                 nextWhiteNoise(v) * env * v.amplitude
             }
             Timbre.PUNCH_BASS -> {
-                // Driving K-pop synth bass with snappy pitch transient
                 val attack = (t / 0.003).coerceIn(0.0, 1.0)
                 val env = attack * exp(-5.6 * norm)
                 val f = v.baseFreqHz * (1.0 + 0.04 * exp(-25.0 * norm))
@@ -628,7 +688,6 @@ class PolyphonicSoundEngine {
                     env * v.amplitude
             }
             Timbre.ANTHEM_LEAD -> {
-                // Soaring detuned K-pop stadium supersaw lead
                 val attack = (t / 0.006).coerceIn(0.0, 1.0)
                 val env = attack * exp(-3.4 * norm)
                 val f = v.baseFreqHz
@@ -638,7 +697,6 @@ class PolyphonicSoundEngine {
                 ((saw1 + saw2 + saw3) * 0.24 + 0.28 * sin(twoPi * f * t)) * env * v.amplitude
             }
             Timbre.CHORD_STAB -> {
-                // Fierce punchy synth-brass chord stab
                 val attack = (t / 0.003).coerceIn(0.0, 1.0)
                 val env = attack * exp(-7.2 * norm)
                 val f = v.baseFreqHz
@@ -673,13 +731,12 @@ class PolyphonicSoundEngine {
     }
 
     private fun fastSaw(phaseCycles: Double): Double {
-        val frac = phaseCycles - kotlin.math.floor(phaseCycles)
-        // Smooth band-limited-ish saw blend (avoids harsh aliasing at 22kHz while sounding bright & fierce)
+        val frac = phaseCycles - floor(phaseCycles)
         val raw = 2.0 * frac - 1.0
         return 0.65 * raw + 0.35 * sin(2.0 * PI * frac)
     }
 
-    private fun nextWhiteNoise(v: SynthVoice): Double {
+    private fun nextWhiteNoise(v: MutableVoice): Double {
         var x = v.noiseSeed
         x = x xor (x shl 13)
         x = x xor (x ushr 17)

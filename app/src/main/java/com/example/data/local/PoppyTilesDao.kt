@@ -4,7 +4,13 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import kotlinx.coroutines.flow.Flow
+
+data class StageCompletionResult(
+    val alreadyCollectedToy: Boolean,
+    val starsEarned: Int
+)
 
 @Dao
 interface PoppyTilesDao {
@@ -37,4 +43,71 @@ interface PoppyTilesDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAppSettings(settings: AppSettingsEntity)
+
+    /**
+     * Atomically records stage completion, unlocks the next stage if within bounds,
+     * and checks directly against Room whether the stage's reward toy was already hatched.
+     */
+    @Transaction
+    suspend fun completeStageAndUnlockNext(
+        stageNumber: Int,
+        notesHit: Int,
+        starsEarned: Int,
+        totalStages: Int,
+        rewardToyId: String
+    ): StageCompletionResult {
+        val existing = getStageProgress(stageNumber)
+        upsertStageProgress(
+            StageProgressEntity(
+                stageNumber = stageNumber,
+                isUnlocked = true,
+                isCompleted = true,
+                starsEarned = maxOf(existing?.starsEarned ?: 0, starsEarned),
+                bestHits = maxOf(existing?.bestHits ?: 0, notesHit)
+            )
+        )
+
+        val nextStage = stageNumber + 1
+        if (nextStage <= totalStages) {
+            val existingNext = getStageProgress(nextStage)
+            if (existingNext == null) {
+                upsertStageProgress(
+                    StageProgressEntity(
+                        stageNumber = nextStage,
+                        isUnlocked = true,
+                        isCompleted = false,
+                        starsEarned = 0,
+                        bestHits = 0
+                    )
+                )
+            } else if (!existingNext.isUnlocked) {
+                upsertStageProgress(existingNext.copy(isUnlocked = true))
+            }
+        }
+
+        val alreadyCollectedToy = getCollectedToy(rewardToyId) != null
+        return StageCompletionResult(
+            alreadyCollectedToy = alreadyCollectedToy,
+            starsEarned = starsEarned
+        )
+    }
+
+    @Transaction
+    suspend fun recordToyHatchedAtomic(toyId: String, stageNumber: Int, nowMillis: Long): Boolean {
+        val existing = getCollectedToy(toyId)
+        return if (existing == null) {
+            upsertCollectedToy(
+                CollectedToyEntity(
+                    toyId = toyId,
+                    stageNumber = stageNumber,
+                    hatchedAtMillis = nowMillis,
+                    timesPlayed = 1
+                )
+            )
+            true
+        } else {
+            incrementToyPlays(toyId)
+            false
+        }
+    }
 }

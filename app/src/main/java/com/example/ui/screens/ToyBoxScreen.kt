@@ -63,6 +63,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -402,6 +404,7 @@ private fun ToySpotlightDialog(
                 modifier = Modifier.padding(24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
+                val toySpotlightDesc = stringResource(R.string.toy_spotlight_character_description, toy.name)
                 Box(
                     modifier = Modifier
                         .size(210.dp)
@@ -411,12 +414,14 @@ private fun ToySpotlightDialog(
                             ),
                             shape = CircleShape
                         )
+                        .semantics { contentDescription = toySpotlightDesc }
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
                             role = Role.Button,
                             onClick = triggerDance
-                        ),
+                        )
+                        .testTag("spotlight_character_button"),
                     contentAlignment = Alignment.Center
                 ) {
                     ToyCharacterArtwork(

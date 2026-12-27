@@ -73,6 +73,9 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -92,9 +95,10 @@ import com.example.ui.theme.MintPop
 import com.example.ui.theme.SkyBubble
 import com.example.ui.theme.SunnyMarigold
 import com.example.viewmodel.ActiveTile
+import com.example.viewmodel.GameBoardState
+import com.example.viewmodel.GameHudState
 import com.example.viewmodel.GamePhase
 import com.example.viewmodel.GameSessionViewModel
-import com.example.viewmodel.GameUiState
 import com.example.viewmodel.TileState
 import kotlinx.coroutines.delay
 
@@ -106,11 +110,10 @@ fun PianoGameScreen(
     onStageCleared: (stageNumber: Int, notesHit: Int, totalNotes: Int) -> Unit,
     onExitToMap: () -> Unit
 ) {
-    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-
+    // Only low-frequency HUD state is collected here—60-120fps tile motion stays inside Canvas draw phase
+    val hudState by viewModel.hudState.collectAsStateWithLifecycle()
     val lifecycleOwner = LocalLifecycleOwner.current
 
-    // Pause active game if app goes to background, and stop BGM when leaving screen
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_PAUSE) {
@@ -124,9 +127,8 @@ fun PianoGameScreen(
         }
     }
 
-    // Safe BackHandler: pause active play/countdown; exit cleanly from modals
     BackHandler {
-        when (uiState.phase) {
+        when (hudState.phase) {
             GamePhase.PLAYING, GamePhase.COUNTDOWN -> viewModel.pause()
             GamePhase.PAUSED -> viewModel.resume()
             GamePhase.MISSED_TILE, GamePhase.READY, GamePhase.STAGE_CLEAR -> {
@@ -136,9 +138,8 @@ fun PianoGameScreen(
         }
     }
 
-    // Smooth display-synced 60fps+ game loop
-    LaunchedEffect(uiState.phase) {
-        if (uiState.phase == GamePhase.PLAYING || uiState.phase == GamePhase.STAGE_CLEAR) {
+    LaunchedEffect(hudState.phase) {
+        if (hudState.phase == GamePhase.PLAYING || hudState.phase == GamePhase.STAGE_CLEAR) {
             var lastFrameNs = 0L
             while (true) {
                 val frameNs = withFrameNanos { it }
@@ -151,21 +152,20 @@ fun PianoGameScreen(
         }
     }
 
-    var navigatedToEgg by remember(uiState.stage.stageNumber) { mutableStateOf(false) }
+    var navigatedToEgg by remember(hudState.stage.stageNumber) { mutableStateOf(false) }
     val triggerEggTransition: () -> Unit = {
         if (!navigatedToEgg) {
             navigatedToEgg = true
             onStageCleared(
-                uiState.stage.stageNumber,
-                uiState.notesHit,
-                uiState.totalNotes
+                hudState.stage.stageNumber,
+                hudState.notesHit,
+                hudState.totalNotes
             )
         }
     }
 
-    // Celebrate briefly on Stage Clear, then smoothly launch Surprise Egg Hatch!
-    LaunchedEffect(uiState.phase) {
-        if (uiState.phase == GamePhase.STAGE_CLEAR) {
+    LaunchedEffect(hudState.phase) {
+        if (hudState.phase == GamePhase.STAGE_CLEAR) {
             delay(1450L)
             triggerEggTransition()
         }
@@ -190,12 +190,11 @@ fun PianoGameScreen(
                 .widthIn(max = 640.dp)
                 .align(Alignment.Center)
         ) {
-            // Top HUD: Pause, Rainbow Progress to Egg, Speed Phase, Sound
             GameTopHud(
-                uiState = uiState,
+                hudState = hudState,
                 soundEnabled = soundEnabled,
                 onPause = {
-                    when (uiState.phase) {
+                    when (hudState.phase) {
                         GamePhase.PLAYING, GamePhase.COUNTDOWN -> viewModel.pause()
                         else -> {
                             viewModel.stopMusicOnExit()
@@ -206,24 +205,39 @@ fun PianoGameScreen(
                 onToggleSound = onToggleSound
             )
 
-            // Interactive Piano Tiles Board
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
                     .windowInsetsPadding(WindowInsets.navigationBars)
             ) {
+                val boardDescription = stringResource(
+                    R.string.game_board_accessibility_description,
+                    hudState.stage.stageNumber,
+                    hudState.stage.title,
+                    hudState.stage.laneCount
+                )
+                val boardStateDesc = stringResource(
+                    R.string.game_board_state_format,
+                    hudState.notesHit,
+                    hudState.totalNotes
+                )
+
                 PianoLanesCanvas(
-                    uiState = uiState,
+                    laneCount = hudState.stage.laneCount,
+                    boardState = viewModel.boardState,
                     onLaneTapped = viewModel::onLaneTapped,
                     modifier = Modifier
                         .fillMaxSize()
+                        .semantics {
+                            contentDescription = boardDescription
+                            stateDescription = boardStateDesc
+                        }
                         .testTag("piano_game_board")
                 )
 
-                // Friendly "Tap Any Tile to Start!" Pill on READY
                 androidx.compose.animation.AnimatedVisibility(
-                    visible = uiState.phase == GamePhase.READY,
+                    visible = hudState.phase == GamePhase.READY,
                     enter = fadeIn() + scaleIn(),
                     exit = fadeOut(),
                     modifier = Modifier
@@ -244,16 +258,15 @@ fun PianoGameScreen(
                     }
                 }
 
-                // Stage 6 Celebration Banner when expanding from 3 lanes to 4 lanes!
                 androidx.compose.animation.AnimatedVisibility(
-                    visible = uiState.newLaneBannerTimer > 0f &&
-                        uiState.phase != GamePhase.STAGE_CLEAR &&
-                        uiState.phase != GamePhase.MISSED_TILE,
+                    visible = hudState.showNewLaneBanner &&
+                        hudState.phase != GamePhase.STAGE_CLEAR &&
+                        hudState.phase != GamePhase.MISSED_TILE,
                     enter = fadeIn() + scaleIn(),
                     exit = fadeOut(),
                     modifier = Modifier
                         .align(Alignment.TopCenter)
-                        .padding(top = if (uiState.phase == GamePhase.READY) 86.dp else 18.dp)
+                        .padding(top = if (hudState.phase == GamePhase.READY) 86.dp else 18.dp)
                 ) {
                     Surface(
                         shape = RoundedCornerShape(20.dp),
@@ -271,19 +284,17 @@ fun PianoGameScreen(
             }
         }
 
-        // Bouncy 3-2-1 Countdown Overlay after tapping Continue
         AnimatedVisibility(
-            visible = uiState.phase == GamePhase.COUNTDOWN && uiState.countdownNumber > 0,
+            visible = hudState.phase == GamePhase.COUNTDOWN && hudState.countdownNumber > 0,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier.fillMaxSize()
         ) {
-            CountdownOverlay(countdownNumber = uiState.countdownNumber)
+            CountdownOverlay(countdownNumber = hudState.countdownNumber)
         }
 
-        // Missed Tile Pause Overlay with Continue & Retry
         AnimatedVisibility(
-            visible = uiState.phase == GamePhase.MISSED_TILE,
+            visible = hudState.phase == GamePhase.MISSED_TILE,
             enter = fadeIn() + scaleIn(initialScale = 0.92f),
             exit = fadeOut(),
             modifier = Modifier.fillMaxSize()
@@ -298,15 +309,14 @@ fun PianoGameScreen(
             )
         }
 
-        // Manual Pause Modal Overlay
         AnimatedVisibility(
-            visible = uiState.phase == GamePhase.PAUSED,
+            visible = hudState.phase == GamePhase.PAUSED,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier.fillMaxSize()
         ) {
             PauseOverlay(
-                stageTitle = uiState.stage.title,
+                stageTitle = hudState.stage.title,
                 onResume = viewModel::resume,
                 onRestart = viewModel::restart,
                 onExit = {
@@ -316,15 +326,14 @@ fun PianoGameScreen(
             )
         }
 
-        // Stage Clear Joyful Fanfare Overlay
         AnimatedVisibility(
-            visible = uiState.phase == GamePhase.STAGE_CLEAR,
+            visible = hudState.phase == GamePhase.STAGE_CLEAR,
             enter = fadeIn() + scaleIn(),
             exit = fadeOut(),
             modifier = Modifier.fillMaxSize()
         ) {
             StageClearOverlay(
-                uiState = uiState,
+                hudState = hudState,
                 onContinueNow = triggerEggTransition
             )
         }
@@ -333,13 +342,13 @@ fun PianoGameScreen(
 
 @Composable
 private fun GameTopHud(
-    uiState: GameUiState,
+    hudState: GameHudState,
     soundEnabled: Boolean,
     onPause: () -> Unit,
     onToggleSound: () -> Unit
 ) {
     Surface(
-        color = Color.White.copy(alpha = 0.94f),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f),
         shadowElevation = 4.dp,
         shape = RoundedCornerShape(bottomStart = 26.dp, bottomEnd = 26.dp),
         modifier = Modifier.fillMaxWidth()
@@ -366,7 +375,7 @@ private fun GameTopHud(
                         Icon(
                             imageVector = Icons.Rounded.Pause,
                             contentDescription = stringResource(R.string.pause_button_description),
-                            tint = Color(0xFF2D1E3E),
+                            tint = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.size(24.dp)
                         )
                     }
@@ -379,13 +388,13 @@ private fun GameTopHud(
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Text(
-                        text = "${uiState.stage.stageNumber}. ${uiState.stage.title}",
+                        text = "${hudState.stage.stageNumber}. ${hudState.stage.title}",
                         style = MaterialTheme.typography.titleMedium,
-                        color = Color(0xFF2D1E3E),
+                        color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1
                     )
                     Spacer(modifier = Modifier.height(2.dp))
-                    SpeedTierBadge(speedTier = uiState.speedTier)
+                    SpeedTierBadge(speedTier = hudState.speedTier)
                 }
 
                 Surface(
@@ -405,7 +414,7 @@ private fun GameTopHud(
                             contentDescription = stringResource(
                                 if (soundEnabled) R.string.sound_on_description else R.string.sound_off_description
                             ),
-                            tint = if (soundEnabled) GrapeSpark else Color(0xFF8A7A9E),
+                            tint = if (soundEnabled) GrapeSpark else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(24.dp)
                         )
                     }
@@ -414,7 +423,6 @@ private fun GameTopHud(
 
             Spacer(modifier = Modifier.height(6.dp))
 
-            // Rainbow Progress Track leading to the Stage's Surprise Egg!
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -431,7 +439,7 @@ private fun GameTopHud(
                     Box(
                         modifier = Modifier
                             .fillMaxHeight()
-                            .fillMaxWidth(uiState.progressFraction.coerceIn(0.04f, 1f))
+                            .fillMaxWidth(hudState.progressFraction.coerceIn(0.04f, 1f))
                             .clip(RoundedCornerShape(10.dp))
                             .background(
                                 Brush.horizontalGradient(
@@ -447,7 +455,7 @@ private fun GameTopHud(
                 }
                 Spacer(modifier = Modifier.width(8.dp))
                 SurpriseEggArtwork(
-                    eggStyle = uiState.stage.eggStyle,
+                    eggStyle = hudState.stage.eggStyle,
                     crackStage = 0,
                     modifier = Modifier.size(28.dp)
                 )
@@ -489,12 +497,11 @@ private fun SpeedTierBadge(speedTier: SpeedTier) {
 
 @Composable
 private fun PianoLanesCanvas(
-    uiState: GameUiState,
+    laneCount: Int,
+    boardState: GameBoardState,
     onLaneTapped: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val laneCount = uiState.stage.laneCount
-
     Canvas(
         modifier = modifier.pointerInput(laneCount) {
             awaitPointerEventScope {
@@ -516,12 +523,15 @@ private fun PianoLanesCanvas(
             }
         }
     ) {
+        // Subscribe strictly during DrawScope so 60-120fps ticks never recompose parent Composables!
+        @Suppress("UNUSED_VARIABLE")
+        val tick = boardState.frameVersion
+
         val w = size.width
         val h = size.height
         val laneW = w / laneCount
         val footerHeight = h * 0.11f
 
-        // Draw pastel lane columns + tap flash glows
         for (lane in 0 until laneCount) {
             val (baseColor, deepColor) = LaneColors[lane % LaneColors.size]
             val laneLeft = lane * laneW
@@ -532,8 +542,7 @@ private fun PianoLanesCanvas(
                 size = Size(laneW, h)
             )
 
-            // Soft peach highlight if a tile slipped in this lane
-            if (uiState.missedTileLane == lane) {
+            if (boardState.missedTileLane == lane) {
                 drawRect(
                     brush = Brush.verticalGradient(
                         colors = listOf(
@@ -546,8 +555,7 @@ private fun PianoLanesCanvas(
                 )
             }
 
-            // Active lane tap flash
-            val flash = uiState.laneFlashAlpha.getOrElse(lane) { 0f }
+            val flash = if (lane < boardState.laneFlashAlpha.size) boardState.laneFlashAlpha[lane] else 0f
             if (flash > 0.01f) {
                 drawRect(
                     brush = Brush.verticalGradient(
@@ -561,7 +569,6 @@ private fun PianoLanesCanvas(
                 )
             }
 
-            // Lane divider line
             if (lane > 0) {
                 drawLine(
                     color = Color(0x28432A5C),
@@ -571,7 +578,6 @@ private fun PianoLanesCanvas(
                 )
             }
 
-            // Bottom Piano Key Anchor Pad (clear target zone for toddlers!)
             val padMargin = laneW * 0.07f
             val padTop = h - footerHeight
             drawRoundRect(
@@ -598,7 +604,6 @@ private fun PianoLanesCanvas(
             drawLaneEmblem(lane, keyCenter, (footerHeight * 0.22f).coerceAtMost(24f), baseColor)
         }
 
-        // Guide line above piano keys
         drawLine(
             color = Color(0x45FF4F8B),
             start = Offset(0f, h - footerHeight - 14f),
@@ -606,13 +611,12 @@ private fun PianoLanesCanvas(
             strokeWidth = 4f
         )
 
-        // Draw falling & missed candy tiles
-        uiState.tiles.forEach { tile ->
-            drawCandyPianoTile(tile, laneW, h)
+        for (i in boardState.tiles.indices) {
+            drawCandyPianoTile(boardState.tiles[i], laneW, h)
         }
 
-        // Draw joyful tap particles
-        uiState.particles.forEach { p ->
+        for (i in boardState.particles.indices) {
+            val p = boardState.particles[i]
             val px = p.x * w
             val py = p.y * h
             val col = p.color.copy(alpha = p.life.coerceIn(0f, 1f))
@@ -639,7 +643,6 @@ private fun DrawScope.drawCandyPianoTile(tile: ActiveTile, laneW: Float, boardH:
     }
     val expand = if (tile.state == TileState.HIT) tile.fadeProgress * 18f else 0f
 
-    // Highlight halo on the slipped tile while paused
     if (tile.state == TileState.MISSED) {
         drawRoundRect(
             color = Color(0xCCFFD166),
@@ -649,7 +652,6 @@ private fun DrawScope.drawCandyPianoTile(tile: ActiveTile, laneW: Float, boardH:
         )
     }
 
-    // Tactile candy bottom depth shadow
     drawRoundRect(
         color = deepColor.copy(alpha = alpha),
         topLeft = Offset(left - expand * 0.5f, top + 9f - expand * 0.5f),
@@ -657,7 +659,6 @@ private fun DrawScope.drawCandyPianoTile(tile: ActiveTile, laneW: Float, boardH:
         cornerRadius = CornerRadius(28f)
     )
 
-    // Main glossy tile pillow
     drawRoundRect(
         brush = Brush.verticalGradient(
             colors = listOf(
@@ -672,7 +673,6 @@ private fun DrawScope.drawCandyPianoTile(tile: ActiveTile, laneW: Float, boardH:
         cornerRadius = CornerRadius(28f)
     )
 
-    // Top glossy candy reflection
     drawRoundRect(
         color = Color.White.copy(alpha = 0.34f * alpha),
         topLeft = Offset(left + tileW * 0.12f, top + 10f),
@@ -680,7 +680,6 @@ private fun DrawScope.drawCandyPianoTile(tile: ActiveTile, laneW: Float, boardH:
         cornerRadius = CornerRadius(18f)
     )
 
-    // Crisp white border
     drawRoundRect(
         color = Color.White.copy(alpha = 0.85f * alpha),
         topLeft = Offset(left - expand * 0.5f, top - expand * 0.5f),
@@ -689,7 +688,6 @@ private fun DrawScope.drawCandyPianoTile(tile: ActiveTile, laneW: Float, boardH:
         style = Stroke(width = 4f)
     )
 
-    // Cute tile face (surprised "o" mouth if missed, happy smile otherwise!)
     val cx = left + tileW * 0.5f
     val cy = top + tileH * 0.54f
     val eyeDx = tileW * 0.17f
@@ -814,7 +812,7 @@ private fun MissedTileOverlay(
                     shape = RoundedCornerShape(24.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = SunnyMarigold,
-                        contentColor = Color(0xFF2D1E3E)
+                        contentColor = MaterialTheme.colorScheme.onSurface
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -870,13 +868,13 @@ private fun CountdownOverlay(countdownNumber: Int) {
         ) {
             Surface(
                 shape = RoundedCornerShape(22.dp),
-                color = Color.White.copy(alpha = 0.94f),
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
                 shadowElevation = 6.dp
             ) {
                 Text(
                     text = stringResource(R.string.game_countdown_ready),
                     style = MaterialTheme.typography.titleLarge,
-                    color = Color(0xFF2D1E3E),
+                    color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.padding(horizontal = 22.dp, vertical = 8.dp)
                 )
             }
@@ -970,7 +968,7 @@ private fun PauseOverlay(
                     shape = RoundedCornerShape(24.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = SunnyMarigold,
-                        contentColor = Color(0xFF2D1E3E)
+                        contentColor = MaterialTheme.colorScheme.onSurface
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1001,7 +999,7 @@ private fun PauseOverlay(
 
 @Composable
 private fun StageClearOverlay(
-    uiState: GameUiState,
+    hudState: GameHudState,
     onContinueNow: () -> Unit
 ) {
     Box(
@@ -1013,7 +1011,7 @@ private fun StageClearOverlay(
         Surface(
             onClick = onContinueNow,
             shape = RoundedCornerShape(34.dp),
-            color = Color.White,
+            color = MaterialTheme.colorScheme.surface,
             shadowElevation = 14.dp,
             modifier = Modifier
                 .fillMaxWidth(0.84f)
@@ -1025,11 +1023,12 @@ private fun StageClearOverlay(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    repeat(3) {
+                    repeat(3) { starIndex ->
+                        val earned = starIndex < hudState.earnedStars
                         Icon(
                             imageVector = Icons.Rounded.Star,
                             contentDescription = null,
-                            tint = SunnyMarigold,
+                            tint = if (earned) SunnyMarigold else Color(0xFFE0D4EE),
                             modifier = Modifier.size(38.dp)
                         )
                     }
@@ -1045,12 +1044,12 @@ private fun StageClearOverlay(
                 Text(
                     text = stringResource(R.string.game_stage_clear_subtitle),
                     style = MaterialTheme.typography.bodyLarge,
-                    color = Color(0xFF5A4570),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center
                 )
                 Spacer(modifier = Modifier.height(16.dp))
                 SurpriseEggArtwork(
-                    eggStyle = uiState.stage.eggStyle,
+                    eggStyle = hudState.stage.eggStyle,
                     crackStage = 0,
                     modifier = Modifier.size(100.dp)
                 )

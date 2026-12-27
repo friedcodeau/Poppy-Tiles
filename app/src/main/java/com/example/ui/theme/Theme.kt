@@ -1,10 +1,8 @@
 package com.example.ui.theme
 
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
-import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
@@ -32,28 +30,6 @@ private val LightPoppyColors = lightColorScheme(
     outline = PastelOutline
 )
 
-private val DarkPoppyColors = darkColorScheme(
-    primary = Color(0xFFFF75A5),
-    onPrimary = DeepPlumInk,
-    primaryContainer = Color(0xFF6B1E41),
-    onPrimaryContainer = Color(0xFFFFD8E6),
-    secondary = Color(0xFFB394FF),
-    onSecondary = DeepPlumInk,
-    secondaryContainer = Color(0xFF422C75),
-    onSecondaryContainer = Color(0xFFEDE4FF),
-    tertiary = Color(0xFF4CE5BE),
-    onTertiary = DeepPlumInk,
-    tertiaryContainer = Color(0xFF104F40),
-    onTertiaryContainer = Color(0xFFD1FAF0),
-    background = TwilightCanvas,
-    onBackground = TwilightOnSurface,
-    surface = TwilightSurface,
-    onSurface = TwilightOnSurface,
-    surfaceVariant = TwilightContainer,
-    onSurfaceVariant = TwilightMuted,
-    outline = Color(0xFF524075)
-)
-
 val PoppyShapes = Shapes(
     small = RoundedCornerShape(14.dp),
     medium = RoundedCornerShape(22.dp),
@@ -61,15 +37,16 @@ val PoppyShapes = Shapes(
     extraLarge = RoundedCornerShape(34.dp)
 )
 
+/**
+ * Locked to bright sunny pastel LightPoppyColors so toddler surfaces, modals, and
+ * pastel backdrops always stay visually harmonious even on devices using system dark mode.
+ */
 @Composable
 fun PoppyTilesTheme(
-    darkTheme: Boolean = isSystemInDarkTheme(),
     content: @Composable () -> Unit
 ) {
-    val colorScheme = if (darkTheme) DarkPoppyColors else LightPoppyColors
-
     MaterialTheme(
-        colorScheme = colorScheme,
+        colorScheme = LightPoppyColors,
         typography = PoppyTypography,
         shapes = PoppyShapes,
         content = content

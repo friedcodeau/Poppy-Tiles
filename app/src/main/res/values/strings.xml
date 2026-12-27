@@ -42,6 +42,8 @@
     <string name="game_restart_cta">Start Again</string>
     <string name="game_exit_cta">Stage Map</string>
     <string name="game_lane_description">Piano lane %1$d</string>
+    <string name="game_board_accessibility_description">Stage %1$d, %2$s. %3$d-lane musical piano board. Tap falling tiles to play chimes.</string>
+    <string name="game_board_state_format">%1$d of %2$d notes played</string>
 
     <!-- Egg Hatch Screen -->
     <string name="egg_hatch_title">Surprise Egg!</string>
@@ -51,6 +53,7 @@
     <string name="egg_hatched_banner">You Hatched a New Toy!</string>
     <string name="egg_rehatched_banner">Shiny Star Bonus!</string>
     <string name="egg_tap_toy_hint">Tap your toy to make it dance!</string>
+    <string name="egg_revealed_toy_description">%1$s surprise toy. Tap to make it dance and sing.</string>
     <string name="egg_next_stage_cta">Stage %1$d</string>
     <string name="egg_all_stages_done_cta">Stage Map</string>
     <string name="egg_visit_toy_box_cta">Toy Box</string>
@@ -67,6 +70,7 @@
     <string name="toy_category_kpop">K-Pop Star</string>
     <string name="toy_category_animal">Cute Animal</string>
     <string name="toy_locked_stage_label">Stage %1$d Egg</string>
+    <string name="toy_spotlight_character_description">%1$s. Tap to make it dance and play its melody.</string>
     <string name="toy_spotlight_dance_cta">Make Me Dance!</string>
     <string name="toy_spotlight_close_cta">Done</string>
     <string name="toy_box_bg_description">Cozy pastel playroom backdrop with twinkling lights</string>

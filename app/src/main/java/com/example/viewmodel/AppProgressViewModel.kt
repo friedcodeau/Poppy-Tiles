@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.audio.PolyphonicSoundEngine
+import com.example.audio.SoundController
 import com.example.data.GameProgressRepository
 import com.example.data.catalog.StageCatalog
 import com.example.data.catalog.ToyCatalog
@@ -56,9 +57,13 @@ data class AppProgressUiState(
     fun isToyCollected(toyId: String): Boolean = collectedToys.containsKey(toyId)
 }
 
+/**
+ * Owns the app-wide [SoundController] lifecycle so audio survives screen rotations and
+ * configuration changes cleanly, and releases AudioTrack resources in [onCleared].
+ */
 class AppProgressViewModel(
     private val repository: GameProgressRepository,
-    val soundEngine: PolyphonicSoundEngine
+    val soundEngine: SoundController
 ) : ViewModel() {
 
     val uiState: StateFlow<AppProgressUiState> = combine(
@@ -86,6 +91,7 @@ class AppProgressViewModel(
     )
 
     init {
+        soundEngine.start()
         viewModelScope.launch {
             repository.ensureInitialized()
         }
@@ -106,10 +112,8 @@ class AppProgressViewModel(
         onSaved: (alreadyCollectedToy: Boolean) -> Unit
     ) {
         viewModelScope.launch {
-            repository.recordStageCompletion(stageNumber, notesHit, totalNotes)
-            val toy = ToyCatalog.byStage(stageNumber)
-            val alreadyCollected = uiState.value.isToyCollected(toy.id)
-            onSaved(alreadyCollected)
+            val result = repository.recordStageCompletion(stageNumber, notesHit, totalNotes)
+            onSaved(result.alreadyCollectedToy)
         }
     }
 
@@ -129,13 +133,18 @@ class AppProgressViewModel(
         }
     }
 
+    override fun onCleared() {
+        super.onCleared()
+        soundEngine.release()
+    }
+
     class Factory(
         private val repository: GameProgressRepository,
-        private val soundEngine: PolyphonicSoundEngine
+        private val soundEngineFactory: () -> SoundController = { PolyphonicSoundEngine() }
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return AppProgressViewModel(repository, soundEngine) as T
+            return AppProgressViewModel(repository, soundEngineFactory()) as T
         }
     }
 }

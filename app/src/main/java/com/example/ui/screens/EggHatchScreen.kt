@@ -75,7 +75,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.R
-import com.example.audio.PolyphonicSoundEngine
+import com.example.audio.SoundController
 import com.example.data.catalog.StageCatalog
 import com.example.data.catalog.ToyCatalog
 import com.example.model.ToyCategory
@@ -97,7 +97,7 @@ import kotlin.math.sin
 fun EggHatchScreen(
     stageNumber: Int,
     alreadyCollectedInitial: Boolean,
-    soundEngine: PolyphonicSoundEngine,
+    soundEngine: SoundController,
     onEggHatched: (stageNumber: Int, onResult: (Boolean) -> Unit) -> Unit,
     onPlayToyJingle: () -> Unit,
     onPlayNextStage: (Int) -> Unit,
@@ -360,11 +360,13 @@ fun EggHatchScreen(
                             modifier = Modifier.size(260.dp)
                         )
 
+                        val toyDesc = stringResource(R.string.egg_revealed_toy_description, toy.name)
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
                                 .size(250.dp)
                                 .scale(toyRevealScale)
+                                .semantics { contentDescription = toyDesc }
                                 .clickable(
                                     interactionSource = remember { MutableInteractionSource() },
                                     indication = null,
